@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: wallos
-          image: ghcr.io/ellite/wallos:5.11.3
+          image: ghcr.io/ellite/wallos:5.13.1
           resources:
             requests:
               memory: "256Mi"
