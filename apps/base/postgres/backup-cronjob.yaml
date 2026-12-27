@@ -1,0 +1,72 @@
+# Nightly logical backup of all databases to the HDD (/data/backup/postgres).
+# hostPath type Directory makes the pod fail when /data is not mounted, so a
+# dump never lands on the SSD by mistake.
+# Restore: zcat <file> | psql -U <superuser> -d postgres
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+spec:
+  schedule: "30 2 * * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            # Owner of /data/backup on the node
+            runAsUser: 1000
+            runAsGroup: 1000
+          containers:
+            - name: pg-dumpall
+              # Keep on the same version as deployment.yaml
+              image: postgres:18.2
+              command: ["bash", "-euo", "pipefail", "-c"]
+              args:
+                - |
+                  umask 077
+                  out="/backup/pg_dumpall-$(date +%F).sql.gz"
+                  pg_dumpall | gzip > "${out}.tmp"
+                  gzip -t "${out}.tmp"
+                  test "$(stat -c %s "${out}.tmp")" -gt 100000
+                  zcat "${out}.tmp" | tail -n 5 | grep -q "database cluster dump complete"
+                  mv "${out}.tmp" "${out}"
+                  # Keep 14 days
+                  find /backup -maxdepth 1 -name 'pg_dumpall-*.sql.gz' -mtime +14 -delete
+                  ls -lh /backup
+              env:
+                - name: PGHOST
+                  value: postgres.postgres.svc.cluster.local
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-container-env
+                      key: POSTGRES_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-container-env
+                      key: POSTGRES_PASSWORD
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+          volumes:
+            - name: backup
+              hostPath:
+                path: /data/backup/postgres
+                type: Directory
