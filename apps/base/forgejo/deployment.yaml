@@ -4,13 +4,11 @@ metadata:
   name: forgejo
 spec:
   replicas: 1
-  # Step 1 of 2 towards strategy Recreate. Flux must own the rollingUpdate
-  # fields before it can remove them. No pod restarts.
+  # The old pod must stop before the new pod starts: both use the same volume.
+  # Do not add this to a live Deployment that has no explicit strategy: the API
+  # rejects it. Set an explicit rollingUpdate first (see PR #102).
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
+    type: Recreate
   selector:
     matchLabels:
       app: forgejo
@@ -21,7 +19,7 @@ spec:
     spec:
       containers:
         - name: forgejo
-          image: codeberg.org/forgejo/forgejo:17
+          image: codeberg.org/forgejo/forgejo:17.0.2
           envFrom:
             - secretRef:
                 name: forgejo-container-env
@@ -34,6 +32,18 @@ spec:
               containerPort: 3000
             - name: ssh
               containerPort: 22
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 2Gi
           volumeMounts:
             - name: forgejo-storage
               mountPath: /data

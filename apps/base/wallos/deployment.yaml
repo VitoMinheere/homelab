@@ -4,13 +4,11 @@ metadata:
   name: wallos
 spec:
   replicas: 1
-  # Step 1 of 2 towards strategy Recreate. Flux must own the rollingUpdate
-  # fields before it can remove them. No pod restarts.
+  # The old pod must stop before the new pod starts: both use the same volume.
+  # Do not add this to a live Deployment that has no explicit strategy: the API
+  # rejects it. Set an explicit rollingUpdate first (see PR #102).
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
+    type: Recreate
   selector:
     matchLabels:
       app: wallos
