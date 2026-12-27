@@ -5,6 +5,11 @@
       "\\.yaml$"
     ]
   },
+  "flux": {
+    "fileMatch": [
+      "(^|/)monitoring/.+\\.yaml$"
+    ]
+  },
   "dependencyDashboard": true,
   "packageRules": [
     {
@@ -17,6 +22,12 @@
       "description": "PostgreSQL major upgrades need pg_upgrade or a dump and restore, never a tag bump",
       "matchPackageNames": ["postgres"],
       "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "The flux manager updates the Flux controllers and regenerates gotk-components.yaml, so no second pull request for each controller image",
+      "matchManagers": ["kubernetes"],
+      "matchFileNames": ["clusters/**/flux-system/**"],
       "enabled": false
     }
   ]

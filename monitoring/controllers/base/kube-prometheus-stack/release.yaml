@@ -29,6 +29,15 @@ spec:
         target:
           kind: PrometheusRule
   values:
+    # k3s runs the controller manager, scheduler and kube-proxy inside the k3s
+    # process. There are no separate pods to scrape, so the chart's "Down"
+    # alerts for them always fire. Disabling a component also removes its rules.
+    kubeControllerManager:
+      enabled: false
+    kubeScheduler:
+      enabled: false
+    kubeProxy:
+      enabled: false
     grafana:
       admin:
         existingSecret: grafana-admin-credentials
