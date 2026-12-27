@@ -4,6 +4,13 @@ metadata:
   name: linkding
 spec:
   replicas: 1
+  # Step 1 of 2 towards strategy Recreate. Flux must own the rollingUpdate
+  # fields before it can remove them. No pod restarts.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: linkding

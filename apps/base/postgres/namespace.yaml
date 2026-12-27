@@ -2,4 +2,7 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: postgres
+  annotations:
+    # Flux must never delete this, also when the app is removed from the kustomization
+    kustomize.toolkit.fluxcd.io/prune: disabled
 
