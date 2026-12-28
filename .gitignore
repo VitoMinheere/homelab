@@ -9,4 +9,3 @@ keys.txt
 *.dec.yml
 *.decrypted.yaml
 *.decrypted.yml
-.sops.yaml
