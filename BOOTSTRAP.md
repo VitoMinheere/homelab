@@ -30,13 +30,13 @@ The age public key is in `.sops.yaml`. If the private key is lost, no secret in 
 | IP address | `192.168.2.24`, from DHCP |
 | SSD, 112 GB | EFI, `/boot`, and LVM (`ubuntu-vg/ubuntu-lv`) for `/` |
 | HDD, 1 TB | ext4 on the full disk (no partition table), mounted at `/data` |
-| USB stick, 16 GB | ext4 on the full device, label `usb-backup`, mounted at `/mnt/usb-backup` |
+| USB stick, 128 GB | ext4 on the full device, label `usb-backup`, mounted at `/mnt/usb-backup` |
 | Swap | `/swap.img`, 4 GB |
 | Time zone | UTC. The CronJobs set `timeZone: Europe/Amsterdam` themselves. |
 | k3s | `v1.34.3+k3s1`, one server, embedded containerd |
 | Flux | `v2.10.2`. Renovate updates `clusters/staging/flux-system/gotk-components.yaml`. |
 
-The SSD holds k3s and all volumes of the `local-path` storage class (`/var/lib/rancher/k3s/storage`). The HDD holds media and the backups. The USB stick holds a second copy of the newest backups.
+The SSD holds k3s and all volumes of the `local-path` storage class (`/var/lib/rancher/k3s/storage`). The HDD holds media and the backups. The USB stick holds a second copy of the backups and of the media.
 
 The IP address `192.168.2.24` is fixed in the manifests (image names, runner configuration) and in `registries.yaml`. A node with a different address needs changes in Git.
 
@@ -159,6 +159,7 @@ The pods use these directories as `hostPath` volumes. The owner must agree with 
 | `/mnt/usb-backup/backup` | 1000:1000 | 700 | |
 | `/mnt/usb-backup/backup/postgres` | 1000:1000 | 755 | `backup-copy` CronJob (runs as root) |
 | `/mnt/usb-backup/backup/forgejo` | 1000:1000 | 755 | `backup-copy` CronJob |
+| `/mnt/usb-backup/media` | 0:0 | 755 | `media-copy` CronJob (runs as root) |
 
 If the HDD and the stick are the old ones, these directories exist. Examine the owners only. For a new HDD:
 
@@ -175,12 +176,12 @@ sudo chmod 775 /data/backup/postgres /data/backup/forgejo
 For a new stick:
 
 ```sh
-sudo mkdir -p /mnt/usb-backup/backup/postgres /mnt/usb-backup/backup/forgejo
+sudo mkdir -p /mnt/usb-backup/backup/postgres /mnt/usb-backup/backup/forgejo /mnt/usb-backup/media
 sudo chown -R 1000:1000 /mnt/usb-backup/backup
 sudo chmod 700 /mnt/usb-backup/backup
 ```
 
-The backup directories must exist before the first backup. The backup jobs use `hostPath` type `Directory`. Thus a job fails when the HDD or the stick is not mounted, and a backup cannot go to the SSD by mistake.
+The backup directories and `media` must exist before the first backup. The backup jobs use `hostPath` type `Directory`. Thus a job fails when the HDD or the stick is not mounted, and a backup cannot go to the SSD by mistake.
 
 ## Step 5: Tell containerd about the Forgejo registry
 
@@ -293,7 +294,15 @@ These conditions are normal at this point:
 
 Restore PostgreSQL first. Forgejo needs its database.
 
-The commands below read the backups from the HDD. If the HDD is lost, use the copies on the stick: replace `/data/backup` with `/mnt/usb-backup/backup`. The stick holds the 14 newest PostgreSQL dumps and the 3 newest Forgejo archives.
+The commands below read the backups from the HDD. If the HDD is lost, use the copies on the stick: replace `/data/backup` with `/mnt/usb-backup/backup`. The stick holds the same backups as the HDD.
+
+If the HDD is lost, also copy the media back from the stick to the new HDD:
+
+```sh
+sudo cp -a /mnt/usb-backup/media/navidrome /mnt/usb-backup/media/audiobookshelf /data/
+```
+
+The copy keeps the owners of the files. Then let Navidrome and Audiobookshelf scan their libraries again.
 
 ### PostgreSQL
 
@@ -351,9 +360,9 @@ When Forgejo runs, the registry has its images again. The pods with `ImagePullBa
 | Garmin tokens | `garmin-tokens` volume on the SSD | The daily-dashboard job logs in again with the password. |
 | Runner Docker caches | Two volumes on the SSD | Not needed. The runners fill them again. |
 | Prometheus and Grafana data | No volume | The metrics history starts again. The dashboards come from Git. |
-| Music, audiobooks, Navidrome and Audiobookshelf data | `/data` on the HDD | One copy only. A failure of the HDD loses them. |
+| Navidrome and Audiobookshelf databases | `/data` on the HDD | The `media-copy` CronJob copies them while the apps run, so the copy can be inconsistent. If it is, scan the libraries again. Users, playlists and progress are then lost. |
 
-The `backup-copy` CronJob copies the newest backups from the HDD to the USB stick each night. The HDD and the stick are in the same node. There is no copy outside the node. A fire, a theft or a power surge can take the SSD, the HDD and the stick together. Then the PostgreSQL and Forgejo data are lost.
+The `backup-copy` CronJob copies the backups from the HDD to the USB stick each night. The `media-copy` CronJob does the same for the music, the audiobooks, the books and the podcasts. The HDD and the stick are in the same node. There is no copy outside the node. A fire, a theft or a power surge can take the SSD, the HDD and the stick together. Then the PostgreSQL data, the Forgejo data and the media are lost.
 
 ## Step 10: Make sure that it works
 
@@ -381,6 +390,13 @@ k3s kubectl get pods -A
    k3s kubectl -n backup-copy create job --from=cronjob/backup-copy backup-copy-manual
    k3s kubectl -n backup-copy logs -f job/backup-copy-manual
    ls -l /mnt/usb-backup/backup/postgres /mnt/usb-backup/backup/forgejo
+   ```
+
+7. Run the media copy one time. On an empty stick this copies all media and can take hours:
+
+   ```sh
+   k3s kubectl -n backup-copy create job --from=cronjob/media-copy media-copy-manual
+   k3s kubectl -n backup-copy logs -f job/media-copy-manual
    ```
 
 ## After each restart of k3s

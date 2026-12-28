@@ -2,9 +2,10 @@
 # stick (/mnt/usb-backup/backup). It runs after the postgres-backup and
 # forgejo-backup jobs.
 #
-# The stick is small (16 GB), so it holds fewer Forgejo archives than the HDD:
-# KEEP_FORGEJO below. A backup job writes "<name>.tmp" first, so an archive
-# that is not complete is never copied. It is copied the next night.
+# The stick (128 GB) keeps as many files as the HDD: KEEP_POSTGRES and
+# KEEP_FORGEJO below agree with the retention of the two backup jobs. A backup
+# job writes "<name>.tmp" first, so an archive that is not complete is never
+# copied. It is copied the next night.
 #
 # hostPath type Directory makes the pod fail when the HDD or the stick is not
 # mounted. The directory backup/ exists only on the stick, so a copy never
@@ -103,7 +104,7 @@ spec:
                 - name: KEEP_POSTGRES
                   value: "14"
                 - name: KEEP_FORGEJO
-                  value: "3"
+                  value: "7"
               volumeMounts:
                 - name: source
                   mountPath: /source
