@@ -36,6 +36,10 @@ Flux applies these Kustomizations independently: `infrastructure-controllers`, `
 | [Wallos](https://wallosapp.com) | Subscription tracker |
 | timing-tower, ritregistratie, pr-everyday, daily-dashboard | Small self-built apps, images built on Forgejo |
 
+## Rebuilding the node
+
+[BOOTSTRAP.md](BOOTSTRAP.md) tells you how to build the node again from an empty disk: the operating system, k3s, the age key, the Flux bootstrap and the restore of the backups.
+
 ## Adding an app
 
 1. Create `apps/base/<app>/` with a `namespace.yaml`, the workload and a `kustomization.yaml` listing them.
