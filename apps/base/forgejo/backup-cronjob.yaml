@@ -1,0 +1,72 @@
+# Nightly archive of the Forgejo data volume to the HDD (/data/backup/forgejo):
+# repositories, packages (container registry), attachments, SSH host keys and
+# app.ini. The Forgejo database is in the Postgres backup.
+# hostPath type Directory makes the pod fail when /data is not mounted.
+# Restore: stop Forgejo, then tar -C /data -xzf <file>
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: forgejo-backup
+spec:
+  schedule: "45 2 * * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: archive
+              # Same image as deployment.yaml, used only for its shell and tar
+              image: codeberg.org/forgejo/forgejo:17.0.2
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  umask 077
+                  out="/backup/forgejo-data-$(date +%F).tar.gz"
+                  tar -C /data \
+                    --exclude=./gitea/queues \
+                    --exclude=./gitea/indexers \
+                    --exclude=./gitea/sessions \
+                    --exclude=./gitea/tmp \
+                    --exclude=./gitea/log \
+                    --exclude=./gitea/repo-archive \
+                    --exclude=./backup \
+                    -czf "${out}.tmp" .
+                  gzip -t "${out}.tmp"
+                  tar -tzf "${out}.tmp" | grep -q 'gitea/conf/app.ini$'
+                  mv "${out}.tmp" "${out}"
+                  # Keep 7 days
+                  find /backup -maxdepth 1 -name 'forgejo-data-*.tar.gz' -mtime +7 -delete
+                  ls -lh /backup
+              volumeMounts:
+                - name: forgejo-storage
+                  mountPath: /data
+                  readOnly: true
+                - name: backup
+                  mountPath: /backup
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                # Root reads the root-owned SSH host keys. The data volume is read-only.
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+          volumes:
+            - name: forgejo-storage
+              persistentVolumeClaim:
+                claimName: forgejo-storage
+            - name: backup
+              hostPath:
+                path: /data/backup/forgejo
+                type: Directory
