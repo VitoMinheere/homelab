@@ -5,10 +5,13 @@ metadata:
   namespace: monitoring
 spec:
   interval: 30m
+  # The upgrade pulls a new image for each component. The default of 5m is
+  # short for that on a home connection.
+  timeout: 15m
   chart:
     spec:
       chart: kube-prometheus-stack
-      version: "66.2.2"
+      version: "96.11.1"
 
       # version: "58.x"
 
