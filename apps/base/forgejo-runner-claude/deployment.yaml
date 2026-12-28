@@ -81,3 +81,5 @@ spec:
           items:
           - key: RUNNER_TOKEN
             path: token
+          - key: RUNNER_TOKEN_VITOHSM
+            path: token-vitohsm
