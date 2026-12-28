@@ -34,6 +34,13 @@ data:
           url: http://192.168.2.24:30285/
           uuid: 6ed1084f-bce8-41c7-8202-3838d0079c75
           token_url: file:/secrets/runner-token/token
+        # Second connection: the same runner also takes the jobs of the VitoHSM
+        # organisation. The uuid is the one that Forgejo gave for the VitoHSM
+        # runner. The token is the RUNNER_TOKEN_VITOHSM key of the SOPS secret.
+        forgejo-vitohsm:
+          url: http://192.168.2.24:30285/
+          uuid: REPLACE-WITH-VITOHSM-RUNNER-UUID
+          token_url: file:/secrets/runner-token/token-vitohsm
 kind: ConfigMap
 metadata:
   name: forgejo-runner-claude-config
