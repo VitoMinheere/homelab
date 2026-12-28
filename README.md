@@ -59,7 +59,7 @@ Secrets are standard Kubernetes `Secret` manifests whose `data`/`stringData` val
 To add or edit a secret, with the age private key available locally:
 
 ```sh
-# encrypt a new secret in place (rules come from a local .sops.yaml)
+# encrypt a new secret in place (the rules come from .sops.yaml at the repo root)
 sops --encrypt --in-place apps/staging/<app>/secret.yaml
 
 # edit an existing one; it is re-encrypted on save
@@ -67,3 +67,11 @@ sops apps/staging/<app>/secret.yaml
 ```
 
 Check that every value shows as `ENC[...]` before committing. Private keys and decrypted copies (`*.agekey`, `*.dec.yaml`) are git-ignored.
+
+Before you push, run the check for plaintext secrets:
+
+```sh
+python3 scripts/check_plaintext_secrets.py
+```
+
+A GitHub Action runs the same check on each pull request and on each push to `main`. A pushed commit is public immediately, so the Action is a backstop only. Run the check locally first.
