@@ -1,0 +1,166 @@
+# Nightly copy of the media from the HDD to the USB stick
+# (/mnt/usb-backup/media). It runs after the backup-copy job.
+#
+# The job only adds and updates files. It does not delete a file on the stick
+# when the file is gone from the HDD: a deletion by mistake on the HDD must
+# not remove the copy. The log gives the number of such files.
+#
+# Library directories (LIBRARY below): each new copy is read back from the
+# stick with O_DIRECT (not from the page cache) and compared with the source.
+# On VERIFY_ALL_DAY the job compares all library files with the HDD. A file
+# that is different makes the job fail. The job does not repair it, because
+# it cannot know which of the two disks has the bad file.
+#
+# Application directories (APPDATA below): copied, not compared. Navidrome and
+# Audiobookshelf write to their databases while the job runs, so this copy of
+# a database can be inconsistent. The library files are the important part.
+#
+# A file that changed in the last 10 minutes is left for the next night. It
+# can be a download that is not complete.
+#
+# hostPath type Directory makes the pod fail when the HDD or the stick is not
+# mounted. The directory media/ exists only on the stick.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: media-copy
+spec:
+  schedule: "30 4 * * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # The first run copies all media to the stick. That can take hours.
+      activeDeadlineSeconds: 21600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: copy
+              # Used for bash, GNU dd (iflag=direct), cmp and find
+              image: debian:13.2-slim
+              command: ["bash", "-euo", "pipefail", "-c"]
+              args:
+                - |
+                  failed=0
+                  copied=0
+                  compared=0
+
+                  verify_all=0
+                  if [ "$(date +%u)" = "$VERIFY_ALL_DAY" ]; then verify_all=1; fi
+
+                  # Read a file from the device, not from the page cache
+                  direct() { dd if="$1" iflag=direct bs=4M status=none; }
+
+                  # copy_tree <directory below /source> <compare: yes|no>
+                  copy_tree() {
+                    local rel="$1" compare="$2" d f src dst
+                    if [ ! -d "/source/$rel" ]; then
+                      echo "ERROR: /source/$rel does not exist" >&2
+                      failed=1
+                      return
+                    fi
+                    # Directories first, with the owner and the mode of the source
+                    while IFS= read -r -d '' d; do
+                      if [ ! -d "/stick/$d" ]; then
+                        mkdir -p "/stick/$d"
+                        chown --reference="/source/$d" "/stick/$d"
+                        chmod --reference="/source/$d" "/stick/$d"
+                      fi
+                    done < <(cd /source && find "$rel" -type d -print0)
+                    while IFS= read -r -d '' f; do
+                      src="/source/$f"
+                      dst="/stick/$f"
+                      if [ -f "$dst" ] && [ ! "$src" -nt "$dst" ] &&
+                         [ "$(stat -c %s "$src")" = "$(stat -c %s "$dst")" ]; then
+                        # The copy is up to date
+                        if [ "$compare" = yes ] && [ "$verify_all" = 1 ]; then
+                          compared=$((compared + 1))
+                          if ! direct "$dst" | cmp -s - "$src"; then
+                            echo "ERROR: $f on the stick is different from the HDD" >&2
+                            failed=1
+                          fi
+                        fi
+                        continue
+                      fi
+                      cp -p "$src" "$dst.copy-tmp"
+                      if [ "$compare" = no ] || direct "$dst.copy-tmp" | cmp -s - "$src"; then
+                        mv "$dst.copy-tmp" "$dst"
+                        copied=$((copied + 1))
+                      else
+                        echo "ERROR: the copy of $f is not equal to the source" >&2
+                        rm -f "$dst.copy-tmp"
+                        failed=1
+                      fi
+                    done < <(cd /source && find "$rel" -type f -mmin +10 -print0)
+                  }
+
+                  find /stick -name '*.copy-tmp' -delete
+
+                  for rel in $LIBRARY; do copy_tree "$rel" yes; done
+                  for rel in $APPDATA; do copy_tree "$rel" no; done
+                  sync -f /stick
+
+                  gone=0
+                  while IFS= read -r -d '' f; do
+                    [ -e "/source/$f" ] || gone=$((gone + 1))
+                  done < <(cd /stick && find . -type f -print0)
+
+                  echo "copied: $copied files"
+                  echo "compared with the HDD: $compared files"
+                  echo "on the stick but not on the HDD: $gone files"
+                  df -h /stick
+                  exit "$failed"
+              env:
+                - name: LIBRARY
+                  value: >-
+                    navidrome/music
+                    audiobookshelf/audiobooks
+                    audiobookshelf/books
+                    audiobookshelf/podcasts
+                - name: APPDATA
+                  value: >-
+                    navidrome/data
+                    audiobookshelf/config
+                    audiobookshelf/metadata
+                # Day of the week of the full compare: 1 is Monday, 7 is Sunday
+                - name: VERIFY_ALL_DAY
+                  value: "7"
+              volumeMounts:
+                - name: navidrome
+                  mountPath: /source/navidrome
+                  readOnly: true
+                - name: audiobookshelf
+                  mountPath: /source/audiobookshelf
+                  readOnly: true
+                - name: stick
+                  mountPath: /stick
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                # Root keeps the owner of each file (uid 33 and uid 1000).
+                # The sources are read-only.
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+          volumes:
+            - name: navidrome
+              hostPath:
+                path: /data/navidrome
+                type: Directory
+            - name: audiobookshelf
+              hostPath:
+                path: /data/audiobookshelf
+                type: Directory
+            - name: stick
+              hostPath:
+                path: /mnt/usb-backup/media
+                type: Directory
