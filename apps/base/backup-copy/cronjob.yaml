@@ -1,0 +1,133 @@
+# Nightly second copy of the backups, from the HDD (/data/backup) to the USB
+# stick (/mnt/usb-backup/backup). It runs after the postgres-backup and
+# forgejo-backup jobs.
+#
+# The stick is small (16 GB), so it holds fewer Forgejo archives than the HDD:
+# KEEP_FORGEJO below. A backup job writes "<name>.tmp" first, so an archive
+# that is not complete is never copied. It is copied the next night.
+#
+# hostPath type Directory makes the pod fail when the HDD or the stick is not
+# mounted. The directory backup/ exists only on the stick, so a copy never
+# lands on the SSD by mistake.
+#
+# A USB stick can return bad data without an error. Thus each night all files
+# on the stick get a gzip test, and each new copy is compared with its source.
+# Both read from the stick with O_DIRECT, not from the page cache. A damaged
+# file makes the job fail. The job replaces it if the HDD still has the file.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-copy
+spec:
+  schedule: "0 4 * * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: copy
+              # Used for bash, GNU dd (iflag=direct), cmp and gzip
+              image: debian:13.2-slim
+              command: ["bash", "-euo", "pipefail", "-c"]
+              args:
+                - |
+                  umask 077
+                  failed=0
+
+                  # Read a file from the device, not from the page cache
+                  direct() { dd if="$1" iflag=direct bs=4M status=none; }
+
+                  # copy_set <subdirectory> <file pattern> <number to keep>
+                  copy_set() {
+                    local src="/source/$1" dst="/stick/$1" pattern="$2" keep="$3" f name floor
+                    local -A damaged=()
+                    rm -f "$dst"/*.tmp
+                    # Test the files that are on the stick from earlier nights
+                    for f in "$dst"/$pattern; do
+                      [ -f "$f" ] || continue
+                      if ! direct "$f" | gzip -t; then
+                        echo "ERROR: $1/$(basename "$f") on the stick is damaged" >&2
+                        damaged["$(basename "$f")"]=1
+                        failed=1
+                      fi
+                    done
+                    # The oldest file that stays on the stick when the stick is full
+                    floor="$({ ls -1t "$dst"/$pattern 2>/dev/null || true; } | sed -n "${keep}p")"
+                    # Copy the newest files. The names hold no spaces.
+                    for f in $(ls -1t "$src"/$pattern 2>/dev/null | head -n "$keep"); do
+                      name="$(basename "$f")"
+                      # Older than all files that stay: the delete step would remove it again
+                      if [ -n "$floor" ] && [ ! -e "$dst/$name" ] && [ "$f" -ot "$floor" ]; then
+                        continue
+                      fi
+                      if [ -f "$dst/$name" ] && [ -z "${damaged[$name]:-}" ] &&
+                         [ "$(stat -c %s "$f")" = "$(stat -c %s "$dst/$name")" ]; then
+                        continue
+                      fi
+                      echo "copy $1/$name"
+                      cp -p "$f" "$dst/$name.tmp"
+                      sync "$dst/$name.tmp"
+                      if direct "$dst/$name.tmp" | cmp -s - "$f"; then
+                        # This also replaces a damaged copy
+                        mv "$dst/$name.tmp" "$dst/$name"
+                      else
+                        echo "ERROR: the copy of $1/$name is not equal to the source" >&2
+                        rm -f "$dst/$name.tmp"
+                        failed=1
+                      fi
+                    done
+                    # Keep the newest files on the stick, delete the others
+                    { ls -1t "$dst"/$pattern 2>/dev/null || true; } | tail -n "+$((keep + 1))" |
+                      while read -r f; do
+                        echo "delete $1/$(basename "$f")"
+                        rm -f "$f"
+                      done
+                    sync -f "$dst"
+                  }
+
+                  copy_set postgres 'pg_dumpall-*.sql.gz' "$KEEP_POSTGRES"
+                  copy_set forgejo 'forgejo-data-*.tar.gz' "$KEEP_FORGEJO"
+
+                  ls -lh /stick/postgres /stick/forgejo
+                  df -h /stick
+                  exit "$failed"
+              env:
+                - name: KEEP_POSTGRES
+                  value: "14"
+                - name: KEEP_FORGEJO
+                  value: "3"
+              volumeMounts:
+                - name: source
+                  mountPath: /source
+                  readOnly: true
+                - name: stick
+                  mountPath: /stick
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                # Root reads the archives of forgejo-backup (owner root, mode 600)
+                # and keeps the owner of each file. The source is read-only.
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+          volumes:
+            - name: source
+              hostPath:
+                path: /data/backup
+                type: Directory
+            - name: stick
+              hostPath:
+                path: /mnt/usb-backup/backup
+                type: Directory

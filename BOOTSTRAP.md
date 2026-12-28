@@ -13,7 +13,7 @@ Get these items before you start. Without the first two, you cannot rebuild the 
 | Item | Where it is | Used in |
 | --- | --- | --- |
 | The age private key | Your offline backups | Step 7 |
-| The backups of PostgreSQL and Forgejo | `/data/backup` on the HDD of the node | Step 9 |
+| The backups of PostgreSQL and Forgejo | `/data/backup` on the HDD of the node. The USB stick in the node has a second copy. | Step 9 |
 | A GitHub personal access token | You make a new one | Step 8 |
 | The DHCP reservation for `192.168.2.24` | The router | Step 2 |
 | Your SSH public key | Your workstation | Step 1 |
@@ -30,12 +30,13 @@ The age public key is in `.sops.yaml`. If the private key is lost, no secret in 
 | IP address | `192.168.2.24`, from DHCP |
 | SSD, 112 GB | EFI, `/boot`, and LVM (`ubuntu-vg/ubuntu-lv`) for `/` |
 | HDD, 1 TB | ext4 on the full disk (no partition table), mounted at `/data` |
+| USB stick, 16 GB | ext4 on the full device, label `usb-backup`, mounted at `/mnt/usb-backup` |
 | Swap | `/swap.img`, 4 GB |
 | Time zone | UTC. The CronJobs set `timeZone: Europe/Amsterdam` themselves. |
 | k3s | `v1.34.3+k3s1`, one server, embedded containerd |
 | Flux | `v2.10.2`. Renovate updates `clusters/staging/flux-system/gotk-components.yaml`. |
 
-The SSD holds k3s and all volumes of the `local-path` storage class (`/var/lib/rancher/k3s/storage`). The HDD holds media and the backups.
+The SSD holds k3s and all volumes of the `local-path` storage class (`/var/lib/rancher/k3s/storage`). The HDD holds media and the backups. The USB stick holds a second copy of the newest backups.
 
 The IP address `192.168.2.24` is fixed in the manifests (image names, runner configuration) and in `registries.yaml`. A node with a different address needs changes in Git.
 
@@ -89,9 +90,11 @@ The services use these NodePorts:
 | 30432 | PostgreSQL |
 | 30880 | pr-everyday |
 
-## Step 3: Mount the HDD
+## Step 3: Mount the HDD and the USB stick
 
-**Do not format the HDD if it still holds data.** It holds the backups that you need in step 9.
+**Do not format the HDD or the stick if they still hold data.** They hold the backups that you need in step 9.
+
+### The HDD
 
 1. Find the UUID of the file system:
 
@@ -112,9 +115,35 @@ The services use these NodePorts:
    sudo mount /data
    ```
 
-Only for a new, empty HDD: make the file system first with `sudo mkfs.ext4 /dev/sda`. Then get the backups from a different copy.
+Only for a new, empty HDD: make the file system first with `sudo mkfs.ext4 /dev/sda`. Then get the backups from the USB stick.
 
-## Step 4: Make the directories on the HDD
+### The USB stick
+
+The node finds the stick by its label, not by its device name. The device name changes with the port and the sequence of the disks.
+
+1. Add this line to `/etc/fstab`:
+
+   ```
+   LABEL=usb-backup /mnt/usb-backup ext4 defaults,noatime,nofail,x-systemd.device-timeout=10s 0 2
+   ```
+
+   `nofail` and the timeout let the node start when the stick is missing or defective.
+
+2. Mount it:
+
+   ```sh
+   sudo mkdir -p /mnt/usb-backup
+   sudo systemctl daemon-reload
+   sudo mount /mnt/usb-backup
+   ```
+
+Only for a new, empty stick: make the file system first. Find the device name with `lsblk -o NAME,SIZE,TRAN,LABEL`. Make sure that it is the stick: `/dev/sda` is the HDD.
+
+```sh
+sudo mkfs.ext4 -L usb-backup -m 0 /dev/<device>
+```
+
+## Step 4: Make the directories on the HDD and the stick
 
 The pods use these directories as `hostPath` volumes. The owner must agree with the user ID of the pod.
 
@@ -127,8 +156,11 @@ The pods use these directories as `hostPath` volumes. The owner must agree with 
 | `/data/backup` | 1000:1000 | 700 | |
 | `/data/backup/postgres` | 1000:1000 | 775 | `postgres-backup` CronJob (runs as uid 1000) |
 | `/data/backup/forgejo` | 1000:1000 | 775 | `forgejo-backup` CronJob (runs as root) |
+| `/mnt/usb-backup/backup` | 1000:1000 | 700 | |
+| `/mnt/usb-backup/backup/postgres` | 1000:1000 | 755 | `backup-copy` CronJob (runs as root) |
+| `/mnt/usb-backup/backup/forgejo` | 1000:1000 | 755 | `backup-copy` CronJob |
 
-If the HDD is the old one, these directories exist. Examine the owners only. For a new HDD:
+If the HDD and the stick are the old ones, these directories exist. Examine the owners only. For a new HDD:
 
 ```sh
 sudo mkdir -p /data/audiobookshelf /data/navidrome/data /data/navidrome/music \
@@ -140,7 +172,15 @@ sudo chmod 700 /data/backup
 sudo chmod 775 /data/backup/postgres /data/backup/forgejo
 ```
 
-The two backup directories must exist before the first backup. The backup jobs use `hostPath` type `Directory`. Thus a job fails when `/data` is not mounted, and a backup cannot go to the SSD by mistake.
+For a new stick:
+
+```sh
+sudo mkdir -p /mnt/usb-backup/backup/postgres /mnt/usb-backup/backup/forgejo
+sudo chown -R 1000:1000 /mnt/usb-backup/backup
+sudo chmod 700 /mnt/usb-backup/backup
+```
+
+The backup directories must exist before the first backup. The backup jobs use `hostPath` type `Directory`. Thus a job fails when the HDD or the stick is not mounted, and a backup cannot go to the SSD by mistake.
 
 ## Step 5: Tell containerd about the Forgejo registry
 
@@ -253,6 +293,8 @@ These conditions are normal at this point:
 
 Restore PostgreSQL first. Forgejo needs its database.
 
+The commands below read the backups from the HDD. If the HDD is lost, use the copies on the stick: replace `/data/backup` with `/mnt/usb-backup/backup`. The stick holds the 14 newest PostgreSQL dumps and the 3 newest Forgejo archives.
+
 ### PostgreSQL
 
 The backup is a `pg_dumpall` file. It contains all roles and all databases.
@@ -311,7 +353,7 @@ When Forgejo runs, the registry has its images again. The pods with `ImagePullBa
 | Prometheus and Grafana data | No volume | The metrics history starts again. The dashboards come from Git. |
 | Music, audiobooks, Navidrome and Audiobookshelf data | `/data` on the HDD | One copy only. A failure of the HDD loses them. |
 
-The backups are on the same HDD as the media. There is no copy outside the node. If the HDD fails together with the SSD, the PostgreSQL and Forgejo data are lost.
+The `backup-copy` CronJob copies the newest backups from the HDD to the USB stick each night. The HDD and the stick are in the same node. There is no copy outside the node. A fire, a theft or a power surge can take the SSD, the HDD and the stick together. Then the PostgreSQL and Forgejo data are lost.
 
 ## Step 10: Make sure that it works
 
@@ -331,6 +373,14 @@ k3s kubectl get pods -A
    k3s kubectl -n postgres create job --from=cronjob/postgres-backup postgres-backup-manual
    k3s kubectl -n forgejo create job --from=cronjob/forgejo-backup forgejo-backup-manual
    ls -l /data/backup/postgres /data/backup/forgejo
+   ```
+
+6. When the two backup jobs are complete, run the copy to the stick one time and look at the result:
+
+   ```sh
+   k3s kubectl -n backup-copy create job --from=cronjob/backup-copy backup-copy-manual
+   k3s kubectl -n backup-copy logs -f job/backup-copy-manual
+   ls -l /mnt/usb-backup/backup/postgres /mnt/usb-backup/backup/forgejo
    ```
 
 ## After each restart of k3s
