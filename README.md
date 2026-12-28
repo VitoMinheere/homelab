@@ -22,7 +22,7 @@ apps/
   staging/kustomization.yaml   Which apps are enabled
 ```
 
-Flux applies three Kustomizations in order: `infrastructure` → `monitoring` → `apps`.
+Flux applies these Kustomizations independently: `infrastructure-controllers`, `monitoring-controllers`, `monitoring-configs` and `apps`. There is no `dependsOn`; a Kustomization that fails on a missing dependency retries after one minute.
 
 ## Apps
 
@@ -30,16 +30,11 @@ Flux applies three Kustomizations in order: `infrastructure` → `monitoring` �
 | --- | --- |
 | [Forgejo](https://forgejo.org) + runner | Git hosting, CI and container registry for my own projects |
 | PostgreSQL | Shared database for the apps that need one |
-| [Firefly III](https://www.firefly-iii.org) | Personal finance |
 | [Audiobookshelf](https://www.audiobookshelf.org) | Audiobooks and podcasts |
 | [Navidrome](https://www.navidrome.org) | Music streaming |
 | [Linkding](https://linkding.link) | Bookmarks |
-| [LubeLogger](https://lubelogger.com) | Vehicle maintenance log |
 | [Wallos](https://wallosapp.com) | Subscription tracker |
-| [Grocy](https://grocy.info) | Groceries and household |
-| timing-tower, ritregistratie, pr-everyday | Small self-built apps, images built on Forgejo |
-
-Some apps have manifests in `apps/base` but are disabled in `apps/staging/kustomization.yaml`.
+| timing-tower, ritregistratie, pr-everyday, daily-dashboard | Small self-built apps, images built on Forgejo |
 
 ## Adding an app
 
