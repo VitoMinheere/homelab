@@ -42,7 +42,7 @@ spec:
           containers:
             - name: copy
               # Used for bash, GNU dd (iflag=direct), cmp and find
-              image: debian:13.2-slim
+              image: debian:13.8-slim
               command: ["bash", "-euo", "pipefail", "-c"]
               args:
                 - |
