@@ -27,7 +27,7 @@ spec:
           containers:
             - name: pg-dumpall
               # Keep on the same version as deployment.yaml
-              image: postgres:18.2
+              image: postgres:18.7
               command: ["bash", "-euo", "pipefail", "-c"]
               args:
                 - |
